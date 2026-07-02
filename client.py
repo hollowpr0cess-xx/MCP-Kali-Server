@@ -145,17 +145,27 @@ CRITICAL SECURITY RULES — You MUST follow these at all times:
 """
 
 
-def setup_mcp_server(kali_client: KaliToolsClient) -> FastMCP:
+def setup_mcp_server(kali_client: KaliToolsClient, host: str = "127.0.0.1", port: int = 8000) -> FastMCP:
     """
     Set up the MCP server with all tool functions
 
     Args:
         kali_client: Initialized KaliToolsClient
+        host: Host to bind the MCP server to
+        port: Port to bind the MCP server to
 
     Returns:
         Configured FastMCP instance
     """
-    mcp = FastMCP("kali_mcp", instructions=SAFETY_INSTRUCTIONS)
+    import inspect
+    sig = inspect.signature(FastMCP.__init__)
+    init_kwargs = {"instructions": SAFETY_INSTRUCTIONS}
+    if "host" in sig.parameters:
+        init_kwargs["host"] = host
+    if "port" in sig.parameters:
+        init_kwargs["port"] = port
+
+    mcp = FastMCP("kali_mcp", **init_kwargs)
     
     @mcp.tool(name="nmap_scan")
     def nmap_scan(target: str, scan_type: str = "-sV", ports: str = "", additional_args: str = "") -> Dict[str, Any]:
@@ -409,6 +419,12 @@ def parse_args():
     parser.add_argument("--timeout", type=int, default=DEFAULT_REQUEST_TIMEOUT,
                       help=f"Request timeout in seconds (default: {DEFAULT_REQUEST_TIMEOUT})")
     parser.add_argument("--debug", action="store_true", help="Enable debug logging")
+    parser.add_argument("--transport", type=str, default="stdio", choices=["stdio", "sse", "streamable-http"],
+                      help="MCP transport protocol (default: stdio)")
+    parser.add_argument("--host", type=str, default="127.0.0.1",
+                      help="Host to bind the MCP server to (for sse/streamable-http, default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8000,
+                      help="Port to bind the MCP server to (for sse/streamable-http, default: 8000)")
     return parser.parse_args()
 
 def main():
@@ -438,9 +454,23 @@ def main():
                 logger.warning(f"Missing tools: {', '.join(missing_tools)}")
     
     # Set up and run the MCP server
-    mcp = setup_mcp_server(kali_client)
-    logger.info("Starting MCP Kali server")
-    mcp.run()
+    mcp = setup_mcp_server(kali_client, host=args.host, port=args.port)
+    logger.info(f"Starting MCP Kali server using {args.transport} transport")
+    
+    if args.transport == "stdio":
+        mcp.run(transport="stdio")
+    else:
+        import inspect
+        sig_run = inspect.signature(mcp.run)
+        run_kwargs = {"transport": args.transport}
+        # In newer versions of fastmcp, host and port are passed to the FastMCP constructor.
+        # In older versions, they are passed to run().
+        sig_init = inspect.signature(FastMCP.__init__)
+        if "host" in sig_run.parameters and "host" not in sig_init.parameters:
+            run_kwargs["host"] = args.host
+        if "port" in sig_run.parameters and "port" not in sig_init.parameters:
+            run_kwargs["port"] = args.port
+        mcp.run(**run_kwargs)
 
 if __name__ == "__main__":
     main()
